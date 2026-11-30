@@ -4,11 +4,11 @@ import base64
 import os
 from typing import Protocol
 
-from openai import (
+from groq import (
     APIConnectionError,
     APIError,
     AuthenticationError, 
-    OpenAI,
+    Groq,
     PermissionDeniedError,
     RateLimitError,
 )
@@ -16,7 +16,7 @@ from pydantic import BaseModel, ValidationError
 
 from src.validation import CHOICES, blank_record, validate_row
 
-DEFAULT_MODEL = "gpt-5.4-mini"
+DEFAULT_MODEL = "qwen/qwen3.8-27b"
 
 
 class ExtractionError(RuntimeError):
@@ -62,7 +62,7 @@ fields null. For choice fields, use the following values:
 """ + "\n".join(f"{field}: {', '.join(options)}" for field, options in CHOICES.items())
 
 
-class OpenAIExtractor:
+class GroqExtractor:
     def __init__(self, client, model=DEFAULT_MODEL):
         self.client = client
         self.model = model
@@ -70,56 +70,53 @@ class OpenAIExtractor:
     def extract(self, image):
         encoded = base64.b64encode(image).decode("ascii")
         try:
-            response = self.client.responses.parse(
+            response = self.client.chat.completions.create(
                 model=self.model,
-                instructions=INSTRUCTIONS,
-                input=[
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "input_image",
-                                "image_url": f"data:image/jpeg;base64,{encoded}",
-                                "detail": "high",
-                            },
-                        ],
-                    }
+                messages=[
+                    {"role": "system", "content": INSTRUCTIONS + "\nReturn a JSON object with all these keys: " + ", ".join(ExtractedFields.model_fields)},
+                    {"role": "user", "content": [
+                        {"type": "text", "text": "Extract the transaction fields from this document image as JSON."},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{encoded}"}},
+                    ]},
                 ],
-                text_format=ExtractedFields,
-                store=False,
+                response_format={"type": "json_object"},
+                max_completion_tokens=2048,
             )
         except (AuthenticationError, PermissionDeniedError):
             raise ExtractionError(
-                "OpenAI rejected access. Check your API key and project permissions."
+                "Groq rejected access. Check your API key and project permissions."
             ) from None
         except RateLimitError:
             raise ExtractionError(
-                "OpenAI reached a rate or quota limit. Check API billing or try again later."
+                "Groq reached a rate or quota limit. Check API billing or try again later."
             ) from None
         except APIConnectionError:
             raise ExtractionError(
-                "Could not reach OpenAI. Check your connection and try again."
+                "Could not reach Groq. Check your connection and try again."
             ) from None
         except (APIError, ValidationError):
             raise ExtractionError(
-                "OpenAI could not complete extraction. Check model access or enter the details manually."
+                "Groq could not complete extraction. Check model access or enter the details manually."
             ) from None
 
-        if response.status != "completed" or response.output_parsed is None:
-            raise ExtractionError(
-                "OpenAI returned no complete draft. Try a clearer page or enter details manually."
-            )
-        draft, _, _ = validate_row(blank_record() | response.output_parsed.model_dump())
+        if not response.choices or response.choices[0].finish_reason != "stop":
+            raise ExtractionError("Groq returned no complete draft. Try a clearer page or enter details manually.")
+        try:
+            message = response.choices[0].message.content
+            parsed = ExtractedFields.model_validate_json(message or "")
+        except ValidationError:
+            raise ExtractionError("Groq returned an invalid draft. Try again or enter the details manually.") from None
+        draft, _, _ = validate_row(blank_record() | parsed.model_dump())
         return {field: draft[field] for field in ExtractedFields.model_fields}
 
 
 def configured_provider() -> ExtractionProvider | None:
-    key = os.environ.get("OPENAI_API_KEY", "").strip()
+    key = os.environ.get("GROQ_API_KEY", "").strip()
     if not key:
         return None
-    model = os.environ.get("OPENAI_MODEL", "").strip() or DEFAULT_MODEL
+    model = os.environ.get("GROQ_MODEL", "").strip() or DEFAULT_MODEL
     # Use the documented provider endpoint even if an SDK URL override is set.
-    client = OpenAI(
-        api_key=key, base_url="https://api.openai.com/v1", timeout=45, max_retries=0
+    client = Groq(
+        api_key=key, base_url="https://api.groq.com", timeout=45, max_retries=0
     )
-    return OpenAIExtractor(client, model)
+    return GroqExtractor(client, model)

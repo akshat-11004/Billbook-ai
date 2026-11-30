@@ -1,6 +1,6 @@
 # BillBook AI
 
-BillBook AI turns bills, invoices, receipts, and payment screenshots into a transaction spreadsheet. Upload documents, compare each draft with its source, review the details, and download a CSV for Excel. You can enter values manually or ask OpenAI to draft values from a selected page.
+BillBook AI turns bills, invoices, receipts, and payment screenshots into a transaction spreadsheet. Upload documents, compare each draft with its source, review the details, and download a CSV for Excel. You can enter values manually or ask Groq to draft values from a selected page.
 
 ## Install and run on Windows
 
@@ -17,11 +17,11 @@ Open [http://127.0.0.1:8501](http://127.0.0.1:8501) if the browser does not open
 
 ### Manual mode
 
-Use **Add manual row** for a transaction without a source document, or upload a document and type into its draft. This workflow remains available if Tesseract is missing or cannot read the page.
+Use **Add manual row** for a transaction without a source document, or upload a document and type into its draft. This workflow remains available without an API key.
 
-### Optional OpenAI setup
+### Optional Groq setup
 
-1. Follow the [OpenAI developer quickstart](https://developers.openai.com/api/docs/quickstart) to set up an API project and [create a project API key](https://platform.openai.com/api-keys). Check that API billing and model access are available for the project.
+1. Follow the [Groq developer quickstart](https://console.groq.com/docs/quickstart) to set up an API project and [create a project API key](https://console.groq.com/keys). Use a free-tier account and check that the vision model is available to your project. Groq applies rate limits and availability can vary by account.
 2. With Streamlit stopped, run the following commands. If `.env` already exists, open it directly and skip the copy.
 
    ```powershell
@@ -29,13 +29,13 @@ Use **Add manual row** for a transaction without a source document, or upload a 
    notepad .env
    ```
 
-3. Set `OPENAI_API_KEY` in `.env` locally. An existing PowerShell environment variable takes priority. Keep the key private. `.env` is ignored by Git.
-4. Restart Streamlit. The OpenAI extraction button appears below the page preview. It runs only when you click its button. The default `OPENAI_MODEL` is `gpt-5.4-mini`. [Model documentation](https://developers.openai.com/api/docs/models/gpt-5.4-mini)
+3. Set `GROQ_API_KEY` in `.env` locally. An existing PowerShell environment variable takes priority. Keep the key private. `.env` is ignored by Git. Existing OpenAI keys cannot be used as Groq keys.
+4. Restart Streamlit. The Groq extraction button appears below the page preview. It runs only when you click its button. The default `GROQ_MODEL` is `qwen/qwen3.8-27b`, a vision model. Groq free-tier access and rate limits depend on the account. Paid plans may incur charges. [Model documentation](https://console.groq.com/docs/vision)
 
 ## Review and export
 
 1. Upload JPG, JPEG, PNG, or PDF files. Each accepted image or PDF page gets a separate draft. The preview selector and table identify PDF pages by filename and page number.
-2. Choose a source under **Original document or PDF page**. With an API key, **Extract selected page with OpenAI** fills blank or unknown fields. To retry a field, clear it in the table first. For manual entry, type directly in the draft.
+2. Choose a source under **Original document or PDF page**. With an API key, **Extract selected page with Groq** fills blank or unknown fields. To retry a field, clear it in the table first. For manual entry, type directly in the draft.
 3. Compare the draft with the preview. Enter dates as `YYYY-MM-DD`, currency as a three-letter code such as `INR`, and amounts like `1250.50` or `1,25,000.50`. Leave unclear values blank or unknown. A bill alone is not proof of payment. Verify category and direction from your business's perspective.
 4. Tick **Reviewed** after checking the row. To add a row without a source, use **Add manual row**. To remove one, select it using the table's left edge and press `Delete` or use the table toolbar. A deleted document draft can be restored from its preview. On a small screen, scroll the table sideways to reach every field.
 5. Check **Rows needing attention**. Matching transaction references trigger a warning. When at least one row lacks a reference, matching date, amount, and counterparty can trigger a possible-match warning. Known different currencies suppress that fallback. An invoice and a payment screenshot may describe the same purchase. Decide which rows to keep and review.
@@ -45,7 +45,7 @@ Use **Add manual row** for a transaction without a source document, or upload a 
 
 - Limits are 10 MB per file, 10 files per upload selection, 8 pages per PDF, 24 pages per session, and 30 megapixels per source image. Previews are converted in memory to JPEGs with a longest edge of at most 2,400 pixels.
 - Documents, previews, and drafts live in the Streamlit session. Download your reviewed records before closing the session or stopping the app.
-- Clicking **Extract selected page with OpenAI** sends that page image to OpenAI. The app requests `store=False` for the API response. OpenAI's API data controls and retention terms still apply, and API use may incur costs. [OpenAI data controls](https://developers.openai.com/api/docs/guides/your-data) · [API pricing](https://developers.openai.com/api/docs/pricing)
+- Clicking **Extract selected page with Groq** sends that page image to Groq. Groq's API data controls and retention terms still apply, and API use may incur costs. [Groq data controls](https://console.groq.com/docs/your-data) · [API pricing](https://groq.com/pricing/)
 - The MVP produces one draft per page. Multi-page invoices, pages with multiple transactions, and hard-to-read scans may require manual consolidation or correction. Use duplicate warnings as prompts to review the documents together. The app performs no accounting or tax calculations.
 
 ## Testing and troubleshooting
@@ -69,11 +69,11 @@ For a browser test, add a manual row, enter a date and amount, tick **Reviewed**
 | --- | --- |
 | `app.py` | Streamlit uploads, source preview, review table, and download |
 | `src/document_processing.py` | File validation and in-memory image and PDF rendering with Pillow and PDFium |
-| `src/extraction.py` | Small provider interface, extraction instructions, and OpenAI SDK adapter |
+| `src/extraction.py` | Small provider interface, extraction instructions, and Groq SDK adapter |
 | `src/validation.py` | Shared field definitions, date and decimal normalization, and review warnings |
 | `src/duplicates.py` | Matching references and possible-duplicate checks |
 | `src/export.py` | Reviewed-only CSV generation and spreadsheet formula protection |
 | `tests/` | Offline tests for the workflow and modules |
-| `.env`, `.gitignore`, `.streamlit/config.toml`, `requirements.txt` | Local setup, private-file exclusions, server defaults, and compatible Python dependencies |
+| `.env.example`, `.gitignore`, `.streamlit/config.toml`, `requirements.txt` | Local setup, private-file exclusions, server defaults, and compatible Python dependencies |
 
 Future improvements could include Gujarati and Hindi support, optional local OCR, batch extraction, multi-page invoice grouping, and accounting software integrations.

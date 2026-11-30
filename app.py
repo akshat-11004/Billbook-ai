@@ -105,9 +105,9 @@ def show_preview(rows, ai_enabled):
     is_reviewed = row is not None and row["reviewed"] is True
     if is_reviewed and ai_enabled:
         st.caption("Clear Reviewed in the table to extract into this row again.")
-    if st.button("Extract selected page with OpenAI", type="primary", disabled=not ai_enabled or row is None or is_reviewed):
+    if st.button("Extract selected page with Groq", type="primary", disabled=not ai_enabled or row is None or is_reviewed):
         try:
-            with st.spinner("Reading the selected page with OpenAI?"):
+            with st.spinner("Reading the selected page with Groq..."):
                 draft = configured_provider().extract(page.image)
         except ExtractionError as error:
             st.error(str(error))
@@ -198,7 +198,7 @@ def show_export(rows):
 def main():
     st.set_page_config(page_title="BillBook AI", layout="wide")
     load_dotenv(Path(__file__).with_name(".env"))
-    ai_enabled = bool(os.environ.get("OPENAI_API_KEY", "").strip())
+    ai_enabled = bool(os.environ.get("GROQ_API_KEY", "").strip())
     state = st.session_state
     for key, value in {
         "rows": [],
@@ -214,7 +214,7 @@ def main():
         "Upload bills, invoices, receipts, or payment screenshots. Review the transaction details and download an Excel-ready CSV."
     )
     if ai_enabled:
-        st.info("AI extraction is available. Clicking Extract sends the selected page image to OpenAI and may incur API costs. Uploading, previewing and editing stay in this app session.")
+        st.info("AI extraction is available. Clicking Extract sends the selected page image to Groq and may incur API costs. Uploading, previewing and editing stay in this app session.")
     else:
         st.info("Manual mode. Add a row or upload a document and fill in its draft. Documents stay in this app session.")
 

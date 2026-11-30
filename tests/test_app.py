@@ -9,7 +9,7 @@ APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
 
 
 def test_manual_mode_reaches_reviewed_csv_without_api_key(monkeypatch):
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.setattr("dotenv.load_dotenv", lambda *_: False)
     app = AppTest.from_file(str(APP_PATH), default_timeout=15).run()
     assert not app.exception
@@ -37,7 +37,7 @@ def test_manual_mode_reaches_reviewed_csv_without_api_key(monkeypatch):
 
 
 def test_selected_pdf_page_extraction_preserves_manual_values(monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "mock-key")
+    monkeypatch.setenv("GROQ_API_KEY", "mock-key")
     monkeypatch.setattr("dotenv.load_dotenv", lambda *_: False)
     provider = Mock()
     provider.extract.return_value = {
@@ -66,7 +66,7 @@ def test_selected_pdf_page_extraction_preserves_manual_values(monkeypatch):
     }
     app.selectbox[0].set_value("2").run()
     next(
-        button for button in app.button if button.label.endswith("with OpenAI")
+        button for button in app.button if button.label.endswith("with Groq")
     ).click().run()
     assert not app.exception
     assert app.dataframe[0].value["amount"].tolist() == ["", "25"]

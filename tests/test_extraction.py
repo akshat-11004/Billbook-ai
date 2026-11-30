@@ -6,17 +6,25 @@ import pytest
 from src.extraction import (
     ExtractedFields,
     ExtractionError,
-    OpenAIExtractor,
+    GroqExtractor,
     configured_provider,
 )
 
 
 def test_no_api_key_does_not_create_client(monkeypatch):
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     constructor = Mock()
-    monkeypatch.setattr("src.extraction.OpenAI", constructor)
+    monkeypatch.setattr("src.extraction.Groq", constructor)
     assert configured_provider() is None
     constructor.assert_not_called()
+
+
+def test_provider_uses_groq_sdk_base_url(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    constructor = Mock()
+    monkeypatch.setattr("src.extraction.Groq", constructor)
+    configured_provider()
+    assert constructor.call_args.kwargs["base_url"] == "https://api.groq.com"
 
 
 def test_extraction_normalizes_mock_response_without_inventing_values():
@@ -28,10 +36,10 @@ def test_extraction_normalizes_mock_response_without_inventing_values():
         "document_date": "sometime in November",
         "transaction_reference": "001234",
     }
-    client.responses.parse.return_value = SimpleNamespace(
-        status="completed", output_parsed=ExtractedFields(**fields)
+    client.chat.completions.create.return_value = SimpleNamespace(
+        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=ExtractedFields(**fields).model_dump_json()))]
     )
-    draft = OpenAIExtractor(client).extract(b"fake image bytes")
+    draft = GroqExtractor(client).extract(b"fake image bytes")
     assert draft == dict.fromkeys(ExtractedFields.model_fields, "") | {
         "transaction_reference": "001234",
         "payment_status": "unknown",
@@ -41,19 +49,22 @@ def test_extraction_normalizes_mock_response_without_inventing_values():
         "currency": "INR",
         "category": "unknown",
     }
-    request = client.responses.parse.call_args.kwargs
-    assert request["store"] is False
-    assert request["text_format"] is ExtractedFields
-    assert request["input"][0]["content"][0]["image_url"].startswith(
-        "data:image/jpeg;base64,"
-    )
+    request = client.chat.completions.create.call_args.kwargs
+    assert request["response_format"] == {"type": "json_object"}
+    assert request["messages"][1]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
 
 
-@pytest.mark.parametrize("status", ["completed", "incomplete"])
-def test_no_draft_gets_a_friendly_error(status):
+
+@pytest.mark.parametrize("choices", [[], [SimpleNamespace(finish_reason="length")]])
+def test_no_draft_gets_a_friendly_error(choices):
     client = Mock()
-    client.responses.parse.return_value = SimpleNamespace(
-        status=status, output_parsed=None
-    )
+    client.chat.completions.create.return_value = SimpleNamespace(choices=choices)
     with pytest.raises(ExtractionError, match="no complete draft"):
-        OpenAIExtractor(client).extract(b"fake image bytes")
+        GroqExtractor(client).extract(b"fake image bytes")
+
+
+def test_malformed_response_gets_a_friendly_error():
+    client = Mock()
+    client.chat.completions.create.return_value = SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content="{}"))])
+    with pytest.raises(ExtractionError, match="invalid draft"):
+        GroqExtractor(client).extract(b"fake image bytes")

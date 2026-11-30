@@ -48,7 +48,6 @@ COLUMNS = (
     "transaction_reference",
     "payment_status",
     "source_file",
-    "reviewed",
     "notes",
 )
 AMOUNT_PATTERN = re.compile(
@@ -66,7 +65,7 @@ def as_text(value):
 def blank_record(source_file="", source_id=""):
     record = dict.fromkeys(COLUMNS, "")
     record.update(dict.fromkeys(CHOICES, "unknown"))
-    record.update(source_file=source_file, reviewed=False, _source_id=source_id)
+    record.update(source_file=source_file, _source_id=source_id)
     return record
 
 
@@ -91,8 +90,6 @@ def normalize_amount(value):
 def validate_row(row):
     """Return the clean row, review warnings, and invalid fields that block export."""
     record = {field: as_text(row.get(field)) for field in COLUMNS}
-    # Check the checkbox explicitly. A truthy string (e.g. 'false') is not approval.
-    record["reviewed"] = row.get("reviewed") is True
     for field, options in CHOICES.items():
         choice = record[field].strip().casefold()
         record[field] = choice if choice in options else "unknown"

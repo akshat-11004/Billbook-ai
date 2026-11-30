@@ -14,14 +14,13 @@ from src.document_processing import (
     load_pages,
 )
 from src.duplicates import duplicate_warnings
-from src.export import reviewed_csv
+from src.export import export_csv
 from src.extraction import ExtractionError, configured_provider
 from src.validation import CHOICES, COLUMNS, as_text, blank_record, validate_row
 
 TABLE_COLUMNS = (
     "source_file",
-    "reviewed",
-    *(field for field in COLUMNS if field not in {"source_file", "reviewed"}),
+    *(field for field in COLUMNS if field != "source_file"),
     "_source_id",
 )
 
@@ -56,6 +55,7 @@ def receive_uploads(uploads, rows):
                 for page in pages:
                     source_id = str(len(state.pages) + 1)
                     state.pages[source_id] = page
+                    state.page_uploads[source_id] = upload_id
                     new_rows.append(blank_record(page.label, source_id))
         error_message = state.upload_results[upload_id]
         if error_message:
@@ -66,13 +66,56 @@ def receive_uploads(uploads, rows):
         replace_rows(rows + new_rows)
 
 
-def apply_draft(rows, row, draft, notice):
-    # Keep manual edits and earlier suggestions, including an explicit zero amount.
-    for field, value in draft.items():
-        current = as_text(row[field]).strip()
-        if not current or (field in CHOICES and current == "unknown"):
-            row[field] = value
-    st.session_state.extraction_notice = notice
+def apply_page_drafts(rows, source_id, drafts):
+    # Keep the existing draft and its edits, then add a row for each additional entry.
+    page = st.session_state.pages[source_id]
+    indices = [index for index, row in enumerate(rows) if row["_source_id"] == source_id]
+    if drafts and indices:
+        row = rows[indices[0]]
+        for field, value in drafts[0].items():
+            current = as_text(row[field]).strip()
+            if not current or (field in CHOICES and current == "unknown"):
+                row[field] = value
+        position = indices[-1] + 1
+        for draft in drafts[1:]:
+            rows.insert(position, blank_record(page.label, source_id) | draft)
+            position += 1
+    if drafts:
+        st.session_state.processed_pages.add(source_id)
+    return rows
+
+
+def extract_pages(rows, source_ids):
+    provider = configured_provider()
+    completed = 0
+    empty_pages = []
+    error_message = ""
+    for source_id in source_ids:
+        if source_id in st.session_state.processed_pages:
+            continue
+        page = st.session_state.pages[source_id]
+        page_rows = [row for row in rows if row["_source_id"] == source_id]
+        if not page_rows:
+            # The user may have deleted the page's original empty draft.
+            rows.append(blank_record(page.label, source_id))
+        try:
+            with st.spinner(f"Extracting {page.label}..."):
+                drafts = provider.extract(page.image)
+        except ExtractionError as error:
+            error_message = f"Stopped at {page.label}. {error}"
+            break
+        rows = apply_page_drafts(rows, source_id, drafts)
+        if drafts:
+            completed += 1
+        else:
+            empty_pages.append(page.label)
+    st.session_state.extraction_notice = (
+        f"Extracted transactions from {completed} page(s). Compare every transaction with the original."
+        if completed else ""
+    )
+    if empty_pages:
+        error_message += " No transactions detected on " + ", ".join(empty_pages) + ". These pages can be retried."
+    st.session_state.extraction_error = error_message
     replace_rows(rows)
 
 
@@ -87,54 +130,56 @@ def show_preview(rows, ai_enabled):
         format_func=lambda key: f"{key}. {pages[key].label}",
     )
     page = pages[source_id]
-    row_number = next(
-        (i for i, row in enumerate(rows, start=1) if row["_source_id"] == source_id),
-        None,
-    )
+    row_numbers = [i for i, row in enumerate(rows, start=1) if row["_source_id"] == source_id]
+    row_number = row_numbers[0] if row_numbers else None
+    page_rows = [rows[number - 1] for number in row_numbers]
+    upload_id = st.session_state.page_uploads[source_id]
+    document_pages = [key for key in pages if st.session_state.page_uploads[key] == upload_id]
+    if st.session_state.extraction_error:
+        st.error(st.session_state.extraction_error)
+    if len(document_pages) > 1:
+        remaining = sum(key not in st.session_state.processed_pages for key in document_pages)
+        st.caption(f"{len(document_pages) - remaining} of {len(document_pages)} pages extracted.")
+        if st.button("Extract remaining pages of this PDF", type="primary", disabled=not ai_enabled or remaining == 0):
+            extract_pages(rows, document_pages)
+    processed = source_id in st.session_state.processed_pages
+    if processed:
+        st.caption("This page has been extracted. Edit its rows in the table.")
+    if st.button("Extract selected page with Groq", type="primary" if len(document_pages) == 1 else "secondary",
+                 disabled=not ai_enabled or not page_rows or processed):
+        extract_pages(rows, [source_id])
+
     with st.expander("Compare with original", expanded=True):
-        st.text(page.label)
         if row_number is None:
-            st.caption("This page has no draft in the table.")
+            st.caption("The selected page has no draft in the table.")
             if st.button("Restore page draft"):
                 replace_rows(rows + [blank_record(page.label, source_id)])
         else:
-            st.caption(f"Review table row {row_number}")
-        st.image(page.image, width="stretch")
-
-    row = rows[row_number - 1] if row_number is not None else None
-    is_reviewed = row is not None and row["reviewed"] is True
-    if is_reviewed and ai_enabled:
-        st.caption("Clear Reviewed in the table to extract into this row again.")
-    if st.button("Extract selected page with Groq", type="primary", disabled=not ai_enabled or row is None or is_reviewed):
-        try:
-            with st.spinner("Reading the selected page with Groq..."):
-                draft = configured_provider().extract(page.image)
-        except ExtractionError as error:
-            st.error(str(error))
-        else:
-            apply_draft(rows, row, draft, "Page processed. Check the draft against the original.")
+            st.caption(f"Selected page matches table row(s) {', '.join(map(str, row_numbers))}.")
+        with st.container(height=600):
+            for key in document_pages:
+                st.text(pages[key].label)
+                st.image(pages[key].image, width="stretch")
 
 
 def review_table():
     st.header("Review transactions")
     st.caption(
-        "Check the original, correct the draft, then tick Reviewed. Scroll across for all fields. "
+        "Check the original and correct the draft. Scroll across for all fields. "
         "To delete a row, select it on the left and press Delete or use the table toolbar."
     )
     if st.session_state.extraction_notice:
         st.success(st.session_state.extraction_notice)
         st.session_state.extraction_notice = ""
     initial = pd.DataFrame(st.session_state.rows, columns=TABLE_COLUMNS)
-    initial["reviewed"] = initial["reviewed"].astype("boolean")
     for field in TABLE_COLUMNS:
-        if field != "reviewed":
-            initial[field] = initial[field].astype("string")
+        initial[field] = initial[field].astype("string")
     config = {
         field: st.column_config.TextColumn(
             field.replace("_", " ").capitalize(), width="medium"
         )
         for field in TABLE_COLUMNS
-        if field not in {*CHOICES, "reviewed", "_source_id"}
+        if field not in {*CHOICES, "_source_id"}
     }
     config.update(
         {
@@ -144,7 +189,6 @@ def review_table():
             for field, options in CHOICES.items()
         }
     )
-    config["reviewed"] = st.column_config.CheckboxColumn("Reviewed", default=False)
     config["_source_id"] = None
     edited = st.data_editor(
         initial,
@@ -175,20 +219,20 @@ def show_export(rows):
             if messages:
                 hold = (
                     " • Fix the highlighted formats before export"
-                    if record["reviewed"] and invalid
+                    if invalid
                     else ""
                 )
                 st.warning(f"Row {number} · {' • '.join(messages)}{hold}")
 
-    ready = sum(record["reviewed"] and not invalid for record, _, invalid in checked)
+    ready = sum(not invalid for _, _, invalid in checked)
     st.header("Download CSV")
     st.caption(
         f"{ready} of {len(rows)} rows ready to export. Finish editing the active cell before downloading."
     )
     st.download_button(
-        "Download reviewed CSV",
-        reviewed_csv(rows),
-        file_name="billbook-reviewed.csv",
+        "Download CSV",
+        export_csv(rows),
+        file_name="billbook.csv",
         mime="text/csv",
         disabled=ready == 0,
         on_click="ignore",
@@ -204,6 +248,9 @@ def main():
         "rows": [],
         "pages": {},
         "upload_results": {},
+        "page_uploads": {},
+        "processed_pages": set(),
+        "extraction_error": "",
         "editor_version": 0,
         "extraction_notice": "",
     }.items():
@@ -214,7 +261,7 @@ def main():
         "Upload bills, invoices, receipts, or payment screenshots. Review the transaction details and download an Excel-ready CSV."
     )
     if ai_enabled:
-        st.info("AI extraction is available. Clicking Extract sends the selected page image to Groq and may incur API costs. Uploading, previewing and editing stay in this app session.")
+        st.info("AI extraction is available. Extraction sends page images to Groq and may incur API costs. Review every suggested transaction against the original.")
     else:
         st.info("Manual mode. Add a row or upload a document and fill in its draft. Documents stay in this app session.")
 

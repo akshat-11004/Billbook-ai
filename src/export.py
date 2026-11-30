@@ -1,4 +1,4 @@
-"""Export approved records with Excel-friendly encoding and safe text cells."""
+"""Export records with Excel-friendly encoding and safe text cells."""
 
 import csv
 import io
@@ -6,7 +6,7 @@ import unicodedata
 
 from src.validation import COLUMNS, validate_row
 
-TYPED_FIELDS = {"document_date", "amount", "tax_amount", "reviewed"}
+TYPED_FIELDS = {"document_date", "amount", "tax_amount"}
 
 
 def safe_text(value):
@@ -20,13 +20,13 @@ def safe_text(value):
     return value
 
 
-def reviewed_csv(rows):
+def export_csv(rows):
     buffer = io.StringIO(newline="")
     writer = csv.DictWriter(buffer, fieldnames=COLUMNS)
     writer.writeheader()
     for row in rows:
         record, _, invalid = validate_row(row)
-        if record["reviewed"] and not invalid:
+        if not invalid:
             writer.writerow(
                 {
                     field: value if field in TYPED_FIELDS else safe_text(value)

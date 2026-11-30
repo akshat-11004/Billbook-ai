@@ -37,9 +37,9 @@ def test_extraction_normalizes_mock_response_without_inventing_values():
         "transaction_reference": "001234",
     }
     client.chat.completions.create.return_value = SimpleNamespace(
-        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=ExtractedFields(**fields).model_dump_json()))]
+        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=__import__("json").dumps({"transactions": [fields]})))]
     )
-    draft = GroqExtractor(client).extract(b"fake image bytes")
+    draft, = GroqExtractor(client).extract(b"fake image bytes")
     assert draft == dict.fromkeys(ExtractedFields.model_fields, "") | {
         "transaction_reference": "001234",
         "payment_status": "unknown",

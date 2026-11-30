@@ -4,7 +4,7 @@ import io
 import pytest
 
 from src.duplicates import duplicate_warnings
-from src.export import reviewed_csv
+from src.export import export_csv
 from src.validation import COLUMNS, blank_record, validate_row
 
 
@@ -74,14 +74,11 @@ def test_export_approved_rows_with_bom_and_safe_text():
         "invoice_number": "+00123",
         "transaction_reference": "000123",
         "notes": "\t-1+3",
-        "reviewed": True,
     }
-    output = reviewed_csv(
+    output = export_csv(
         [
             row,
-            row | {"reviewed": False},
             row | {"amount": "@bad"},
-            row | {"reviewed": "false"},
         ]
     )
     assert output.startswith(b"\xef\xbb\xbf")
@@ -104,5 +101,5 @@ def test_export_approved_rows_with_bom_and_safe_text():
     "text", ["-text", "\n=1", "\ufeff@SUM(A1)", "　＋5", "\ranything"]
 )
 def test_formula_prefixes_in_text_are_escaped(text):
-    export = reviewed_csv([{"notes": text, "reviewed": True}]).decode("utf-8-sig")
+    export = export_csv([{"notes": text}]).decode("utf-8-sig")
     assert next(csv.DictReader(io.StringIO(export)))["notes"] == "'" + text

@@ -24,7 +24,7 @@ class ExtractionError(RuntimeError):
 
 
 class ExtractionProvider(Protocol):
-    def extract(self, image: bytes) -> dict:
+    def extract(self, image: bytes) -> list[dict]:
         """Return draft values for a JPEG page."""
         ...
 
@@ -56,10 +56,18 @@ merchant, customer, or counterparty and a short description grounded in the page
 A bill or invoice alone is not proof of payment. Record payment status only when
 explicitly visible. Suggest direction only when the business owner's perspective
 is established by the page. Category and direction are reviewable suggestions.
-Do not derive amounts, taxes, or other fields from assumptions. If multiple
-transactions appear and there is no clear primary transaction, leave unclear
-fields null. For choice fields, use the following values:
+Do not derive amounts, taxes, or other fields from assumptions. Extract each
+individual transaction visible on this page as a separate item. For statements,
+do not include opening balances, closing balances, summaries, or totals as
+transactions. Do not merge transactions or copy details between them. A page
+without transaction entries should return an empty transactions list. Return a
+JSON object with a transactions array, each item containing all listed fields.
+For choice fields, use the following values:
 """ + "\n".join(f"{field}: {', '.join(options)}" for field, options in CHOICES.items())
+
+
+class ExtractedPage(BaseModel):
+    transactions: list[ExtractedFields]
 
 
 class GroqExtractor:
@@ -73,22 +81,28 @@ class GroqExtractor:
             response = self.client.chat.completions.create(
                 model=self.model,
                 messages=[
-                    {"role": "system", "content": INSTRUCTIONS + "\nReturn a JSON object with all these keys: " + ", ".join(ExtractedFields.model_fields)},
+                    {"role": "system", "content": INSTRUCTIONS + "\nReturn a JSON object containing a transactions array. Each item must include all these keys: " + ", ".join(ExtractedFields.model_fields)},
                     {"role": "user", "content": [
-                        {"type": "text", "text": "Extract the transaction fields from this document image as JSON."},
+                        {"type": "text", "text": "Extract every individual transaction on this page as a JSON transactions array."},
                         {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{encoded}"}},
                     ]},
                 ],
                 response_format={"type": "json_object"},
-                max_completion_tokens=2048,
+                max_completion_tokens=8192,
             )
         except (AuthenticationError, PermissionDeniedError):
             raise ExtractionError(
                 "Groq rejected access. Check your API key and project permissions."
             ) from None
-        except RateLimitError:
+        except RateLimitError as error:
+            retry_after = error.response.headers.get("retry-after", "")
+            retry_message = (
+                f" Wait about {retry_after} seconds and retry the remaining pages."
+                if retry_after.isdecimal() and len(retry_after) <= 6
+                else " Wait a moment and retry the remaining pages."
+            )
             raise ExtractionError(
-                "Groq reached a rate or quota limit. Check API billing or try again later."
+                "Groq reached a rate or quota limit." + retry_message
             ) from None
         except APIConnectionError:
             raise ExtractionError(
@@ -103,11 +117,14 @@ class GroqExtractor:
             raise ExtractionError("Groq returned no complete draft. Try a clearer page or enter details manually.")
         try:
             message = response.choices[0].message.content
-            parsed = ExtractedFields.model_validate_json(message or "")
+            parsed = ExtractedPage.model_validate_json(message or "")
         except ValidationError:
             raise ExtractionError("Groq returned an invalid draft. Try again or enter the details manually.") from None
-        draft, _, _ = validate_row(blank_record() | parsed.model_dump())
-        return {field: draft[field] for field in ExtractedFields.model_fields}
+        drafts = []
+        for item in parsed.transactions:
+            draft, _, _ = validate_row(blank_record() | item.model_dump())
+            drafts.append({field: draft[field] for field in ExtractedFields.model_fields})
+        return drafts
 
 
 def configured_provider() -> ExtractionProvider | None:
